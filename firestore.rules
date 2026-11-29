@@ -1,0 +1,51 @@
+rules_version = '2';
+
+// Regras de segurança do Firestore do site "Estudo ANPD" (uso pessoal de um único dono).
+// Elas são a ÚNICA proteção real dos dados: a configuração web do Firebase é pública por desenho.
+//
+// Quem é o dono: o documento config/dono ({ email: "..." }) é criado À MÃO no console do Firebase,
+// por isso o e-mail do dono NÃO aparece neste repositório. Só o dono consegue ler esse documento,
+// e é assim que o site descobre se quem entrou é o dono ou um estranho.
+//
+// Coleções (todas só do dono): modulos, aulas, mapas, questoes, progresso.
+// tentativas/{uid}: qualquer conta Google logada pode deixar UM registro (e-mail verificado, nome, hora);
+//                   só o dono lê. Serve para o dono saber quem tentou entrar.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function logado() { return request.auth != null; }
+
+    function ehDono() {
+      return logado()
+        && request.auth.token.get('email_verified', false) == true
+        && exists(/databases/$(database)/documents/config/dono)
+        && request.auth.token.email == get(/databases/$(database)/documents/config/dono).data.email;
+    }
+
+    // só leitura de um documento, e só pelo dono (o console grava)
+    match /config/{doc} {
+      allow get: if ehDono();
+      allow list, create, update, delete: if false;
+    }
+
+    match /modulos/{id}   { allow read, write: if ehDono(); }
+    match /aulas/{id}     { allow read, write: if ehDono(); }
+    match /mapas/{id}     { allow read, write: if ehDono(); }
+    match /questoes/{id}  { allow read, write: if ehDono(); }
+    match /progresso/{id} { allow read, write: if ehDono(); }
+
+    match /tentativas/{uid} {
+      allow create, update: if logado()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'nome', 'em', 'n'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'em'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.get('email', '')
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.em == request.time
+        && (!('nome' in request.resource.data) || (request.resource.data.nome is string && request.resource.data.nome.size() <= 80))
+        && (!('n' in request.resource.data) || (request.resource.data.n is int && request.resource.data.n >= 1 && request.resource.data.n <= 100000));
+      allow read, delete: if ehDono();
+    }
+  }
+}
